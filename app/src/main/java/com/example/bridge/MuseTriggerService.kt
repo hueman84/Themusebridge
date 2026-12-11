@@ -39,9 +39,10 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.GestureAction
 import com.example.data.MuseBridgePreferences
 import com.example.data.MuseBridgeSettings
-import com.example.data.TriggerMode
+import com.example.data.TargetAssistant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -206,9 +207,21 @@ class MuseTriggerService : Service() {
 
         serviceScope.launch {
             preferences.settingsFlow.collectLatest { settings ->
-                val modeChanged = settings.triggerMode != currentSettings.triggerMode
+                val gesturesChanged = settings.singleTapAction != currentSettings.singleTapAction ||
+                    settings.doubleTapAction != currentSettings.doubleTapAction ||
+                    settings.tripleTapAction != currentSettings.tripleTapAction
                 currentSettings = settings
                 updateMediaSessionMetadata(settings)
+                if (gesturesChanged) {
+                    mediaSession?.let { session ->
+                        val state = if (hasHeldMediaFocus && settings.autoReclaimMediaFocus) {
+                            PlaybackState.STATE_PLAYING
+                        } else {
+                            PlaybackState.STATE_PAUSED
+                        }
+                        session.setPlaybackState(buildPlaybackState(state))
+                    }
+                }
                 if (BridgeRuntimeState.isServiceRunning.value) {
                     updateNotification(settings)
                     if (!settings.keepMusicFocusedAfterHangUp && postCallYieldUntilMs == Long.MAX_VALUE) {
@@ -219,7 +232,7 @@ class MuseTriggerService : Service() {
                             isYieldedToMusic = false
                             scheduleMediaFocusReclaim()
                         }
-                    } else if (modeChanged && settings.triggerMode.requiresMediaSession && settings.primeSilentAudio) {
+                    } else if (gesturesChanged && settings.requiresMediaSession && settings.primeSilentAudio) {
                         primeSilentAudioSession()
                     }
                 }
@@ -243,7 +256,8 @@ class MuseTriggerService : Service() {
                 MuseTriggerController.handleTrigger(
                     context = applicationContext,
                     source = TriggerSource.NOTIFICATION_ACTION,
-                    settings = currentSettings
+                    settings = currentSettings,
+                    targetAssistant = currentSettings.defaultTargetAssistant
                 )
                 return START_STICKY
             }
@@ -260,7 +274,7 @@ class MuseTriggerService : Service() {
         startForegroundSafely(currentSettings)
         BridgeRuntimeState.setServiceRunning(true)
 
-        if (currentSettings.triggerMode.requiresMediaSession && currentSettings.primeSilentAudio) {
+        if (currentSettings.requiresMediaSession && currentSettings.primeSilentAudio) {
             if (audioManager.isMusicActive) {
                 onExternalMediaStartedPlaying()
             } else {
@@ -273,7 +287,7 @@ class MuseTriggerService : Service() {
 
         BridgeRuntimeState.addLog(
             title = "Bridge Listener Active",
-            detail = "Monitoring ${currentSettings.triggerMode.shortBadge} via MediaSession",
+            detail = "Monitoring ${currentSettings.gestureSummaryBadge} via MediaSession",
             severity = LogSeverity.SUCCESS
         )
 
@@ -351,7 +365,12 @@ class MuseTriggerService : Service() {
                         severity = LogSeverity.INFO
                     )
                 } else {
-                    passThroughPlayToExternalMusic()
+                    val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
+                    if (singleTarget != null) {
+                        dispatchDedupedTransportTrigger(TriggerSource.SINGLE_TAP_PLAY_PAUSE, singleTarget)
+                    } else {
+                        passThroughPlayToExternalMusic()
+                    }
                 }
             }
 
@@ -363,19 +382,28 @@ class MuseTriggerService : Service() {
                         severity = LogSeverity.INFO
                     )
                 } else {
-                    passThroughPlayToExternalMusic()
+                    val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
+                    if (singleTarget != null) {
+                        dispatchDedupedTransportTrigger(TriggerSource.SINGLE_TAP_PLAY_PAUSE, singleTarget)
+                    } else {
+                        passThroughPlayToExternalMusic()
+                    }
                 }
             }
 
             override fun onStop() {
                 if (isActiveMuseCall()) {
-                    dispatchDedupedTransportTrigger(TriggerSource.HEADSET_HANGUP_SIGNAL)
+                    dispatchDedupedTransportTrigger(
+                        TriggerSource.HEADSET_HANGUP_SIGNAL,
+                        BridgeRuntimeState.activeCallTarget.value ?: currentSettings.defaultTargetAssistant
+                    )
                 }
             }
 
             override fun onSkipToNext() {
-                if (currentSettings.triggerMode == TriggerMode.DOUBLE_TAP) {
-                    dispatchDedupedTransportTrigger(TriggerSource.DOUBLE_TAP_NEXT)
+                val doubleTarget = currentSettings.doubleTapAction.toTargetAssistant()
+                if (doubleTarget != null) {
+                    dispatchDedupedTransportTrigger(TriggerSource.DOUBLE_TAP_NEXT, doubleTarget)
                 } else if (isActiveMuseCall()) {
                     BridgeRuntimeState.addLog(
                         title = "In-Call Media Callback",
@@ -386,8 +414,9 @@ class MuseTriggerService : Service() {
             }
 
             override fun onSkipToPrevious() {
-                if (currentSettings.triggerMode == TriggerMode.TRIPLE_TAP) {
-                    dispatchDedupedTransportTrigger(TriggerSource.TRIPLE_TAP_PREV)
+                val tripleTarget = currentSettings.tripleTapAction.toTargetAssistant()
+                if (tripleTarget != null) {
+                    dispatchDedupedTransportTrigger(TriggerSource.TRIPLE_TAP_PREV, tripleTarget)
                 } else if (isActiveMuseCall()) {
                     BridgeRuntimeState.addLog(
                         title = "In-Call Media Callback",
@@ -406,23 +435,28 @@ class MuseTriggerService : Service() {
     }
 
     private fun buildPlaybackState(state: Int): PlaybackState {
-        return PlaybackState.Builder()
-            .setActions(
+        var actions = PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_STOP
+        // Advertise Play/Pause when single-tap is mapped OR when direct music pass-through is enabled
+        if (currentSettings.singleTapAction != GestureAction.NONE ||
+            MuseMediaListenerService.isEnabled(applicationContext)
+        ) {
+            actions = actions or
                 PlaybackState.ACTION_PLAY or
-                    PlaybackState.ACTION_PAUSE or
-                    PlaybackState.ACTION_PLAY_PAUSE or
-                    PlaybackState.ACTION_SKIP_TO_NEXT or
-                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                    PlaybackState.ACTION_STOP
-            )
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE
+        }
+        return PlaybackState.Builder()
+            .setActions(actions)
             .setState(state, 0L, if (state == PlaybackState.STATE_PLAYING) 1f else 0f)
             .build()
     }
 
     private fun updateMediaSessionMetadata(settings: MuseBridgeSettings) {
         val metadata = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, "Muse Bridge Ready")
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, settings.triggerMode.shortBadge)
+            .putString(MediaMetadata.METADATA_KEY_TITLE, "AI Assistant Bridge Ready")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, settings.gestureSummaryBadge)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, 60_000L)
             .build()
         mediaSession?.setMetadata(metadata)
@@ -824,7 +858,7 @@ class MuseTriggerService : Service() {
 
     private fun scheduleMediaFocusReclaim() {
         if (!currentSettings.autoReclaimMediaFocus ||
-            !currentSettings.triggerMode.requiresMediaSession ||
+            !currentSettings.requiresMediaSession ||
             !BridgeRuntimeState.isServiceRunning.value ||
             SystemClock.elapsedRealtime() < postCallYieldUntilMs
         ) {
@@ -1173,44 +1207,81 @@ class MuseTriggerService : Service() {
     }
 
     private fun dispatchKeyCode(keyCode: Int): Boolean {
-        val mode = currentSettings.triggerMode
         val isCallActive = isActiveMuseCall()
 
-        val matchedSource = when (keyCode) {
+        var matchedSource: TriggerSource? = null
+        var matchedTarget: TargetAssistant? = null
+
+        when (keyCode) {
             KeyEvent.KEYCODE_ENDCALL,
-            KeyEvent.KEYCODE_HEADSETHOOK,
             KeyEvent.KEYCODE_MEDIA_STOP,
             KeyEvent.KEYCODE_CALL -> {
-                if (isCallActive) TriggerSource.HEADSET_HANGUP_SIGNAL else null
+                if (isCallActive) {
+                    matchedSource = TriggerSource.HEADSET_HANGUP_SIGNAL
+                    matchedTarget = BridgeRuntimeState.activeCallTarget.value ?: currentSettings.defaultTargetAssistant
+                }
+            }
+
+            KeyEvent.KEYCODE_HEADSETHOOK -> {
+                if (isCallActive) {
+                    matchedSource = TriggerSource.HEADSET_HANGUP_SIGNAL
+                    matchedTarget = BridgeRuntimeState.activeCallTarget.value ?: currentSettings.defaultTargetAssistant
+                } else {
+                    val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
+                    if (singleTarget != null) {
+                        matchedSource = TriggerSource.SINGLE_TAP_PLAY_PAUSE
+                        matchedTarget = singleTarget
+                    } else {
+                        return false
+                    }
+                }
             }
 
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 if (!isCallActive) {
-                    passThroughPlayToExternalMusic()
-                    return true
+                    val singleTarget = currentSettings.singleTapAction.toTargetAssistant()
+                    if (singleTarget != null) {
+                        matchedSource = TriggerSource.SINGLE_TAP_PLAY_PAUSE
+                        matchedTarget = singleTarget
+                    } else if (MuseMediaListenerService.isEnabled(applicationContext)) {
+                        passThroughPlayToExternalMusic()
+                        return true
+                    } else {
+                        return false
+                    }
                 }
-                null
             }
 
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                if (mode == TriggerMode.DOUBLE_TAP) TriggerSource.DOUBLE_TAP_NEXT else null
+                val doubleTarget = currentSettings.doubleTapAction.toTargetAssistant()
+                if (doubleTarget != null) {
+                    matchedSource = TriggerSource.DOUBLE_TAP_NEXT
+                    matchedTarget = doubleTarget
+                } else {
+                    return false
+                }
             }
 
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                if (mode == TriggerMode.TRIPLE_TAP) TriggerSource.TRIPLE_TAP_PREV else null
+                val tripleTarget = currentSettings.tripleTapAction.toTargetAssistant()
+                if (tripleTarget != null) {
+                    matchedSource = TriggerSource.TRIPLE_TAP_PREV
+                    matchedTarget = tripleTarget
+                } else {
+                    return false
+                }
             }
-
-            else -> null
         }
 
-        if (matchedSource != null) {
+        if (matchedSource != null && matchedTarget != null) {
             lastRawKeyHandledMs = SystemClock.elapsedRealtime()
             MuseTriggerController.handleTrigger(
                 context = applicationContext,
                 source = matchedSource,
-                settings = currentSettings
+                settings = currentSettings,
+                targetAssistant = matchedTarget
             )
             return true
         }
@@ -1379,7 +1450,10 @@ class MuseTriggerService : Service() {
         }.getOrNull()
     }
 
-    private fun dispatchDedupedTransportTrigger(source: TriggerSource) {
+    private fun dispatchDedupedTransportTrigger(
+        source: TriggerSource,
+        targetAssistant: TargetAssistant
+    ) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastRawKeyHandledMs < 300L) {
             return
@@ -1388,7 +1462,8 @@ class MuseTriggerService : Service() {
         MuseTriggerController.handleTrigger(
             context = applicationContext,
             source = source,
-            settings = currentSettings
+            settings = currentSettings,
+            targetAssistant = targetAssistant
         )
     }
 
@@ -1570,16 +1645,12 @@ class MuseTriggerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val modeDesc = when (settings.triggerMode) {
-            TriggerMode.DOUBLE_TAP -> "Listening · 2× Tap (Next Track)"
-            TriggerMode.TRIPLE_TAP -> "Listening · 3× Tap (Prev Track)"
-            TriggerMode.LONG_PRESS_ASSIST -> "Ready · Hold Action / Voice Assist"
-        }
+        val modeDesc = "Listening · ${settings.gestureSummaryBadge}"
 
         val sessionToken = mediaSession?.sessionToken
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             sessionToken != null &&
-            settings.triggerMode.requiresMediaSession &&
+            settings.requiresMediaSession &&
             !isYieldedToMusic
         ) {
             val triggerAction = Notification.Action.Builder(

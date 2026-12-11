@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.PhonelinkLock
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.VolumeDown
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Tune
@@ -133,6 +134,7 @@ fun SetupChecklistCard(
     onOpenNotificationListenerSettings: () -> Unit,
     onOpenAssistantSettings: () -> Unit,
     onLaunchMuseTest: () -> Unit,
+    onLaunchGeminiTest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -261,6 +263,22 @@ fun SetupChecklistCard(
                 alwaysShowAction = true,
                 onAction = onLaunchMuseTest,
                 testTag = "checklist_muse_action"
+            )
+            HorizontalDivider(color = colorScheme.outlineVariant)
+
+            ChecklistItemRow(
+                icon = Icons.Rounded.AutoAwesome,
+                title = stringResource(R.string.checklist_gemini_title),
+                subtitle = stringResource(
+                    if (readiness.isGeminiInstalled) R.string.checklist_gemini_installed
+                    else R.string.checklist_gemini_missing
+                ),
+                isComplete = readiness.isGeminiInstalled,
+                showNeutralStatus = !readiness.isGeminiInstalled,
+                actionLabel = if (readiness.isGeminiInstalled) "Launch" else "Test",
+                alwaysShowAction = true,
+                onAction = onLaunchGeminiTest,
+                testTag = "checklist_gemini_action"
             )
         }
     }

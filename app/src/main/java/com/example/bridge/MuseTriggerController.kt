@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.MuseBridgeSettings
 import com.example.data.SecurePinStorage
+import com.example.data.TargetAssistant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class TriggerSource(val label: String) {
+    SINGLE_TAP_PLAY_PAUSE("1× Tap · Play/Pause"),
     DOUBLE_TAP_NEXT("2× Tap · Next Track"),
     TRIPLE_TAP_PREV("3× Tap · Prev Track"),
     VOICE_ASSIST_INTENT("Hold Action / Voice Assist"),
@@ -30,7 +32,8 @@ enum class TriggerSource(val label: String) {
     GLASSES_HFP_END("Glasses HFP Call-End"),
     VOLUME_DOUBLE_SWIPE_DOWN("2× Volume Swipe Down (Hang Up)"),
     NOTIFICATION_ACTION("Notification Quick Trigger"),
-    IN_APP_TEST("Dashboard Test Trigger")
+    IN_APP_TEST("Test Muse Call"),
+    IN_APP_TEST_GEMINI("Test Gemini Live")
 }
 
 object MuseTriggerController {
@@ -44,6 +47,7 @@ object MuseTriggerController {
         context: Context,
         source: TriggerSource,
         settings: MuseBridgeSettings,
+        targetAssistant: TargetAssistant = settings.defaultTargetAssistant,
         bypassCooldown: Boolean = false
     ) {
         val now = SystemClock.elapsedRealtime()
@@ -83,13 +87,19 @@ object MuseTriggerController {
         if (!callIsActive && BridgeRuntimeState.isCallSessionActive.value) {
             BridgeRuntimeState.setCallSessionActive(false)
         }
+        val activeTarget = BridgeRuntimeState.activeCallTarget.value ?: TargetAssistant.MUSE
         val isVolumeHangUp = source == TriggerSource.VOLUME_DOUBLE_SWIPE_DOWN && settings.volumeSwipeToEndCall
-        val shouldHangUp = (settings.triggerAgainToEndSession || isVolumeHangUp) && callIsActive
+        val isHangUpOnlySignal = source == TriggerSource.HEADSET_HANGUP_SIGNAL ||
+            source == TriggerSource.GLASSES_HFP_END ||
+            source == TriggerSource.VOLUME_DOUBLE_SWIPE_DOWN
+        val shouldHangUp = (settings.triggerAgainToEndSession || isVolumeHangUp) &&
+            callIsActive &&
+            (isHangUpOnlySignal || activeTarget == targetAssistant)
 
-        // Trigger again while a live Muse call is active -> Hang Up on the very first trigger
+        // Trigger again while a live voice session is active -> Hang Up on the very first trigger
         if (shouldHangUp) {
             BridgeRuntimeState.addLog(
-                title = "Hang-Up Triggered",
+                title = "Hang-Up Triggered (${activeTarget.shortLabel})",
                 detail = source.label,
                 severity = LogSeverity.TRIGGER
             )
@@ -99,12 +109,17 @@ object MuseTriggerController {
                 val hasPin = SecurePinStorage(context).hasSavedPin()
                 if (hasPin && a11yService != null) {
                     BridgeRuntimeState.markStartedFromLockedScreen(true, windowMs = 40_000L)
-                    BridgeRuntimeState.armAccessibilityAction(PendingAccessibilityAction.END_CALL, windowMs = 35_000L)
+                    BridgeRuntimeState.armAccessibilityAction(
+                        action = PendingAccessibilityAction.END_CALL,
+                        target = activeTarget,
+                        windowMs = 35_000L
+                    )
                     wakeDeviceFull(context, powerManager)
                     waitForDeviceUnlockThenExecute(
                         appContext = context.applicationContext,
                         settings = settings,
-                        action = PendingAccessibilityAction.END_CALL
+                        action = PendingAccessibilityAction.END_CALL,
+                        targetAssistant = activeTarget
                     )
                     a11yService.performHandsFreeUnlock(autoConfirmPin = settings.autoConfirmPin)
                     return
@@ -112,12 +127,17 @@ object MuseTriggerController {
             }
 
             BridgeRuntimeState.markStartedFromLockedScreen(false)
-            BridgeRuntimeState.armAccessibilityAction(PendingAccessibilityAction.END_CALL, windowMs = 10_000L)
-            val hungUpImmediately = a11yService?.triggerImmediateScanIfInMuse(
-                PendingAccessibilityAction.END_CALL
+            BridgeRuntimeState.armAccessibilityAction(
+                action = PendingAccessibilityAction.END_CALL,
+                target = activeTarget,
+                windowMs = 12_000L
+            )
+            val hungUpImmediately = a11yService?.triggerImmediateScanIfInTarget(
+                action = PendingAccessibilityAction.END_CALL,
+                target = activeTarget
             ) == true
             if (!hungUpImmediately && a11yService != null) {
-                launchMuseApp(context)
+                launchTargetAssistantApp(context, activeTarget)
             } else if (a11yService == null) {
                 endAudioSession(context, reason = "Second trigger (${source.label})")
             }
@@ -125,20 +145,17 @@ object MuseTriggerController {
         }
 
         // Hang-up-only Bluetooth signals must never accidentally start a new call
-        if (source == TriggerSource.HEADSET_HANGUP_SIGNAL ||
-            source == TriggerSource.GLASSES_HFP_END ||
-            source == TriggerSource.VOLUME_DOUBLE_SWIPE_DOWN
-        ) {
+        if (isHangUpOnlySignal) {
             return
         }
 
         BridgeRuntimeState.addLog(
-            title = "Trigger Fired",
+            title = "Trigger Fired → ${targetAssistant.shortLabel}",
             detail = source.label,
             severity = LogSeverity.TRIGGER
         )
 
-        // Ensure MuseBridge is not holding a competing communication audio lock before Meta Muse starts its call
+        // Ensure MuseBridge is not holding a competing communication audio lock before the assistant starts
         releaseOwnCommunicationLock(context)
 
         // Hands-Free Lock Screen Unlock & Re-Lock flow
@@ -146,17 +163,22 @@ object MuseTriggerController {
             val hasPin = SecurePinStorage(context).hasSavedPin()
             if (hasPin && a11yService != null) {
                 BridgeRuntimeState.markStartedFromLockedScreen(true, windowMs = 40_000L)
-                BridgeRuntimeState.armAccessibilityAction(PendingAccessibilityAction.START_CALL, windowMs = 35_000L)
+                BridgeRuntimeState.armAccessibilityAction(
+                    action = PendingAccessibilityAction.START_CALL,
+                    target = targetAssistant,
+                    windowMs = 35_000L
+                )
                 wakeDeviceFull(context, powerManager)
                 BridgeRuntimeState.addLog(
                     title = "Lock Screen Detected",
-                    detail = "Starting hands-free unlock & post-call re-lock sequence",
+                    detail = "Unlocking for ${targetAssistant.displayName} & post-launch re-lock",
                     severity = LogSeverity.INFO
                 )
                 waitForDeviceUnlockThenExecute(
                     appContext = context.applicationContext,
                     settings = settings,
-                    action = PendingAccessibilityAction.START_CALL
+                    action = PendingAccessibilityAction.START_CALL,
+                    targetAssistant = targetAssistant
                 )
                 a11yService.performHandsFreeUnlock(autoConfirmPin = settings.autoConfirmPin)
                 return
@@ -174,8 +196,13 @@ object MuseTriggerController {
         }
 
         // Standard unlocked (or Trusted Device) launch flow — never re-lock screen afterwards
+        val startWindowMs = if (targetAssistant == TargetAssistant.MUSE) 25_000L else 15_000L
         BridgeRuntimeState.markStartedFromLockedScreen(false)
-        BridgeRuntimeState.armAccessibilityAction(PendingAccessibilityAction.START_CALL, windowMs = 25_000L)
+        BridgeRuntimeState.armAccessibilityAction(
+            action = PendingAccessibilityAction.START_CALL,
+            target = targetAssistant,
+            windowMs = startWindowMs
+        )
 
         if (settings.wakeScreenOnTrigger && (isScreenOff || isKeyguardLocked)) {
             wakeDeviceFull(context, powerManager)
@@ -183,7 +210,11 @@ object MuseTriggerController {
 
         scheduleOptionalDelayedScoFallback(context, settings)
 
-        if (a11yService?.triggerImmediateScanIfInMuse(PendingAccessibilityAction.START_CALL) == true) {
+        if (a11yService?.triggerImmediateScanIfInTarget(
+                action = PendingAccessibilityAction.START_CALL,
+                target = targetAssistant
+            ) == true
+        ) {
             return
         }
 
@@ -191,23 +222,25 @@ object MuseTriggerController {
             val wakeIntent = Intent(context, AssistTriggerActivity::class.java).apply {
                 action = AssistTriggerActivity.ACTION_WAKE_AND_LAUNCH_MUSE
                 putExtra(AssistTriggerActivity.EXTRA_AUTO_UNLOCK_AND_RELOCK, settings.autoUnlockAndRelock)
+                putExtra(AssistTriggerActivity.EXTRA_TARGET_ASSISTANT, targetAssistant.id)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             val started = runCatching {
                 (MuseCallAccessibilityService.getInstance() ?: context).startActivity(wakeIntent)
             }.isSuccess
             if (!started) {
-                launchMuseApp(context)
+                launchTargetAssistantApp(context, targetAssistant)
             }
         } else {
-            launchMuseApp(context)
+            launchTargetAssistantApp(context, targetAssistant)
         }
     }
 
     private fun waitForDeviceUnlockThenExecute(
         appContext: Context,
         settings: MuseBridgeSettings,
-        action: PendingAccessibilityAction
+        action: PendingAccessibilityAction,
+        targetAssistant: TargetAssistant
     ) {
         unlockWaitJob?.cancel()
         val completed = AtomicBoolean(false)
@@ -226,24 +259,36 @@ object MuseTriggerController {
                     BridgeRuntimeState.addLog(
                         title = "Device Unlocked (+${elapsedMs}ms)",
                         detail = if (isEndCall) {
-                            "Opening Meta Muse to hang up active call"
+                            "Opening ${targetAssistant.shortLabel} to end active session"
                         } else {
-                            "Launching Meta Muse immediately for hands-free call"
+                            "Launching ${targetAssistant.displayName} immediately"
                         },
                         severity = LogSeverity.SUCCESS
                     )
-                    val actionWindowMs = if (isEndCall) 15_000L else 25_000L
-                    BridgeRuntimeState.armAccessibilityAction(action, windowMs = actionWindowMs)
+                    val actionWindowMs = when {
+                        isEndCall -> 12_000L
+                        targetAssistant == TargetAssistant.MUSE -> 25_000L
+                        else -> 15_000L
+                    }
+                    BridgeRuntimeState.armAccessibilityAction(
+                        action = action,
+                        target = targetAssistant,
+                        windowMs = actionWindowMs
+                    )
                     if (!isEndCall) {
                         releaseOwnCommunicationLock(appContext)
                         scheduleOptionalDelayedScoFallback(appContext, settings)
                     }
-                    // Launch Meta Muse immediately upon unlock (0ms artificial delay)
-                    launchMuseApp(appContext)
+                    // Launch target assistant immediately upon unlock (0ms artificial delay)
+                    launchTargetAssistantApp(appContext, targetAssistant)
                     delay(120L)
                     if (BridgeRuntimeState.getActivePendingAction() == action) {
                         MuseCallAccessibilityService.getInstance()
-                            ?.triggerImmediateScanIfInMuse(action, allowSettleDelay = false)
+                            ?.triggerImmediateScanIfInTarget(
+                                action = action,
+                                target = targetAssistant,
+                                allowSettleDelay = false
+                            )
                     }
                 }
             }
@@ -317,6 +362,13 @@ object MuseTriggerController {
         }
     }
 
+    fun launchTargetAssistantApp(context: Context, target: TargetAssistant): Boolean {
+        return when (target) {
+            TargetAssistant.MUSE -> launchMuseApp(context)
+            TargetAssistant.GEMINI_LIVE -> launchGeminiLiveApp(context)
+        }
+    }
+
     fun launchMuseApp(context: Context): Boolean {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(
             BridgeRuntimeState.MUSE_PACKAGE_NAME
@@ -360,6 +412,65 @@ object MuseTriggerController {
                 detail = error.message ?: "Unable to start ${BridgeRuntimeState.MUSE_PACKAGE_NAME}",
                 severity = LogSeverity.WARNING
             )
+            false
+        }
+    }
+
+    fun launchGeminiLiveApp(context: Context): Boolean {
+        val directIntent = context.packageManager.getLaunchIntentForPackage(
+            BridgeRuntimeState.GEMINI_PACKAGE_NAME
+        )?.apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            )
+        }
+
+        val resolvedIntent: Intent
+        val launchMethod: String
+        if (directIntent != null) {
+            resolvedIntent = directIntent
+            launchMethod = BridgeRuntimeState.GEMINI_PACKAGE_NAME
+        } else {
+            // Fallback to ACTION_VOICE_COMMAND (targeted to Google App if present so we don't loop back into Muse Bridge)
+            val googleVoiceIntent = Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                setPackage(BridgeRuntimeState.GOOGLE_APP_PACKAGE_NAME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val canResolveGoogle = context.packageManager.resolveActivity(googleVoiceIntent, 0) != null
+            resolvedIntent = if (canResolveGoogle) {
+                googleVoiceIntent
+            } else {
+                Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            launchMethod = "ACTION_VOICE_COMMAND fallback"
+        }
+
+        return runCatching {
+            val launcherContext = MuseCallAccessibilityService.getInstance() ?: context
+            launcherContext.startActivity(resolvedIntent)
+            val elapsedMs = if (lastTriggerElapsedMs > 0L) {
+                (SystemClock.elapsedRealtime() - lastTriggerElapsedMs).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            BridgeRuntimeState.addLog(
+                title = "Launched Gemini (+${elapsedMs}ms)",
+                detail = "Opened $launchMethod; scanning for Gemini Live button",
+                severity = LogSeverity.SUCCESS
+            )
+            true
+        }.getOrElse { error ->
+            val msg = context.getString(R.string.gemini_not_installed_toast)
+            BridgeRuntimeState.addLog(
+                title = "Gemini Launch Failed",
+                detail = error.message ?: "Unable to launch Google Gemini",
+                severity = LogSeverity.WARNING
+            )
+            BridgeRuntimeState.emitNotice(msg)
             false
         }
     }
@@ -496,6 +607,14 @@ object MuseTriggerController {
     fun isMuseAppInstalled(context: Context): Boolean {
         return context.packageManager.getLaunchIntentForPackage(
             BridgeRuntimeState.MUSE_PACKAGE_NAME
+        ) != null
+    }
+
+    fun isGeminiAppInstalled(context: Context): Boolean {
+        return context.packageManager.getLaunchIntentForPackage(
+            BridgeRuntimeState.GEMINI_PACKAGE_NAME
+        ) != null || context.packageManager.getLaunchIntentForPackage(
+            BridgeRuntimeState.GOOGLE_APP_PACKAGE_NAME
         ) != null
     }
 }

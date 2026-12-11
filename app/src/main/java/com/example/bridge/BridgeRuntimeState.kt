@@ -1,6 +1,7 @@
 package com.example.bridge
 
 import android.os.SystemClock
+import com.example.data.TargetAssistant
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +43,12 @@ enum class PendingAccessibilityAction {
 
 object BridgeRuntimeState {
     const val MUSE_PACKAGE_NAME = "com.facebook.aura"
+    const val GEMINI_PACKAGE_NAME = "com.google.android.apps.bard"
+    const val GOOGLE_APP_PACKAGE_NAME = "com.google.android.googlequicksearchbox"
+
+    fun isGeminiPackage(pkg: String?): Boolean {
+        return pkg == GEMINI_PACKAGE_NAME || pkg == GOOGLE_APP_PACKAGE_NAME
+    }
 
     private val idCounter = AtomicLong(1L)
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -54,6 +61,9 @@ object BridgeRuntimeState {
 
     private val _isCallSessionActive = MutableStateFlow(false)
     val isCallSessionActive: StateFlow<Boolean> = _isCallSessionActive.asStateFlow()
+
+    private val _activeCallTarget = MutableStateFlow<TargetAssistant?>(null)
+    val activeCallTarget: StateFlow<TargetAssistant?> = _activeCallTarget.asStateFlow()
 
     private val _cooldownRemainingSec = MutableStateFlow(0)
     val cooldownRemainingSec: StateFlow<Int> = _cooldownRemainingSec.asStateFlow()
@@ -74,6 +84,9 @@ object BridgeRuntimeState {
     private var pendingAction: PendingAccessibilityAction = PendingAccessibilityAction.NONE
 
     @Volatile
+    private var armedTarget: TargetAssistant? = null
+
+    @Volatile
     private var pendingActionExpiresAtMs: Long = 0L
 
     @Volatile
@@ -91,13 +104,19 @@ object BridgeRuntimeState {
         _isAccessibilityConnected.value = connected
     }
 
-    fun setCallSessionActive(active: Boolean) {
+    fun setCallSessionActive(active: Boolean, target: TargetAssistant? = _activeCallTarget.value) {
         val wasActive = _isCallSessionActive.value
         _isCallSessionActive.value = active
-        if (active && !wasActive) {
-            callSessionStartedAtMs = SystemClock.elapsedRealtime()
-        } else if (!active) {
+        if (active) {
+            if (!wasActive) {
+                callSessionStartedAtMs = SystemClock.elapsedRealtime()
+            }
+            if (target != null) {
+                _activeCallTarget.value = target
+            }
+        } else {
             callSessionStartedAtMs = 0L
+            _activeCallTarget.value = null
         }
     }
 
@@ -113,7 +132,7 @@ object BridgeRuntimeState {
         _triggerCount.update { it + 1 }
     }
 
-    fun markStartedFromLockedScreen(startedLocked: Boolean, windowMs: Long = 30_000L) {
+    fun markStartedFromLockedScreen(startedLocked: Boolean, windowMs: Long = 35_000L) {
         relockAfterCallExpiresAtMs = if (startedLocked) {
             SystemClock.elapsedRealtime() + windowMs
         } else {
@@ -127,12 +146,18 @@ object BridgeRuntimeState {
         return expiresAt > 0L && SystemClock.elapsedRealtime() <= expiresAt
     }
 
-    fun armAccessibilityAction(action: PendingAccessibilityAction, windowMs: Long = 12_000L) {
+    fun armAccessibilityAction(
+        action: PendingAccessibilityAction,
+        target: TargetAssistant = TargetAssistant.MUSE,
+        windowMs: Long = 12_000L
+    ) {
         pendingAction = action
-        pendingActionExpiresAtMs = if (action == PendingAccessibilityAction.NONE) {
-            0L
+        if (action == PendingAccessibilityAction.NONE) {
+            armedTarget = null
+            pendingActionExpiresAtMs = 0L
         } else {
-            SystemClock.elapsedRealtime() + windowMs
+            armedTarget = target
+            pendingActionExpiresAtMs = SystemClock.elapsedRealtime() + windowMs
         }
     }
 
@@ -141,13 +166,22 @@ object BridgeRuntimeState {
         if (current == PendingAccessibilityAction.NONE) return PendingAccessibilityAction.NONE
         if (SystemClock.elapsedRealtime() > pendingActionExpiresAtMs) {
             pendingAction = PendingAccessibilityAction.NONE
+            armedTarget = null
             return PendingAccessibilityAction.NONE
         }
         return current
     }
 
+    fun getArmedTarget(): TargetAssistant? {
+        if (getActivePendingAction() == PendingAccessibilityAction.NONE) {
+            return null
+        }
+        return armedTarget
+    }
+
     fun clearPendingAction() {
         pendingAction = PendingAccessibilityAction.NONE
+        armedTarget = null
         pendingActionExpiresAtMs = 0L
     }
 

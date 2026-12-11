@@ -1,6 +1,6 @@
 {
-  "name": "Muse Bridge",
-  "description": "Hardware trigger bridge connecting Ray-Ban Meta Audio smart glasses inputs to launch Meta Muse with Bluetooth SCO voice routing.",
+  "name": "AI Assistant Bridge",
+  "description": "Hardware trigger bridge connecting Ray-Ban Meta smart glasses gestures to launch Meta Muse or Google Gemini Live with hands-free lock-screen unlock and Bluetooth audio routing.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

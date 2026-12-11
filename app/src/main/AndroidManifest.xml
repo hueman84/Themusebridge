@@ -17,9 +17,11 @@
     <!-- Screen wake on hardware glasses trigger -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Targeted package visibility for Meta Muse & music player media button receivers -->
+    <!-- Targeted package visibility for Meta Muse, Google Gemini & music player media button receivers -->
     <queries>
         <package android:name="com.facebook.aura" />
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.google.android.googlequicksearchbox" />
         <intent>
             <action android:name="android.intent.action.MEDIA_BUTTON" />
         </intent>

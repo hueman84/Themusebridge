@@ -55,10 +55,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.components.AudioAndSessionCard
 import com.example.ui.components.ConnectionStatusCard
+import com.example.ui.components.GestureRoutingCard
 import com.example.ui.components.LockScreenUnlockCard
 import com.example.ui.components.SetupChecklistCard
 import com.example.ui.components.TelemetryAndActionsCard
-import com.example.ui.components.TriggerModeSection
 import com.example.ui.theme.ColorTokens
 
 @Composable
@@ -182,9 +182,14 @@ fun MuseBridgeDashboardScreen(
                             )
                         }
                         item {
-                            TriggerModeSection(
-                                selectedMode = uiState.settings.triggerMode,
-                                onSelectMode = viewModel::selectTriggerMode
+                            GestureRoutingCard(
+                                settings = uiState.settings,
+                                isMuseInstalled = uiState.readiness.isMuseInstalled,
+                                isGeminiInstalled = uiState.readiness.isGeminiInstalled,
+                                onSelectDefaultTarget = viewModel::setDefaultTargetAssistant,
+                                onSelectSingleTap = viewModel::setSingleTapAction,
+                                onSelectDoubleTap = viewModel::setDoubleTapAction,
+                                onSelectTripleTap = viewModel::setTripleTapAction
                             )
                         }
                     }
@@ -222,7 +227,8 @@ fun MuseBridgeDashboardScreen(
                                 onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
                                 onOpenNotificationListenerSettings = { openNotificationListenerSettings(context) },
                                 onOpenAssistantSettings = { openVoiceAssistantSettings(context) },
-                                onLaunchMuseTest = viewModel::fireTestTrigger
+                                onLaunchMuseTest = viewModel::fireTestMuseTrigger,
+                                onLaunchGeminiTest = viewModel::fireTestGeminiTrigger
                             )
                         }
                         item {
@@ -231,7 +237,8 @@ fun MuseBridgeDashboardScreen(
                                 isCallSessionActive = uiState.isCallSessionActive,
                                 triggerCount = uiState.triggerCount,
                                 logs = uiState.eventLogs,
-                                onTestTrigger = viewModel::fireTestTrigger,
+                                onTestMuseCall = viewModel::fireTestMuseTrigger,
+                                onTestGeminiLive = viewModel::fireTestGeminiTrigger,
                                 onEndAudioSession = viewModel::endAudioSession,
                                 onClearLogs = viewModel::clearLogs
                             )
@@ -274,9 +281,14 @@ fun MuseBridgeDashboardScreen(
                             )
                         }
                         item {
-                            TriggerModeSection(
-                                selectedMode = uiState.settings.triggerMode,
-                                onSelectMode = viewModel::selectTriggerMode
+                            GestureRoutingCard(
+                                settings = uiState.settings,
+                                isMuseInstalled = uiState.readiness.isMuseInstalled,
+                                isGeminiInstalled = uiState.readiness.isGeminiInstalled,
+                                onSelectDefaultTarget = viewModel::setDefaultTargetAssistant,
+                                onSelectSingleTap = viewModel::setSingleTapAction,
+                                onSelectDoubleTap = viewModel::setDoubleTapAction,
+                                onSelectTripleTap = viewModel::setTripleTapAction
                             )
                         }
                         item {
@@ -307,7 +319,8 @@ fun MuseBridgeDashboardScreen(
                                 onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
                                 onOpenNotificationListenerSettings = { openNotificationListenerSettings(context) },
                                 onOpenAssistantSettings = { openVoiceAssistantSettings(context) },
-                                onLaunchMuseTest = viewModel::fireTestTrigger
+                                onLaunchMuseTest = viewModel::fireTestMuseTrigger,
+                                onLaunchGeminiTest = viewModel::fireTestGeminiTrigger
                             )
                         }
                         item {
@@ -316,7 +329,8 @@ fun MuseBridgeDashboardScreen(
                                 isCallSessionActive = uiState.isCallSessionActive,
                                 triggerCount = uiState.triggerCount,
                                 logs = uiState.eventLogs,
-                                onTestTrigger = viewModel::fireTestTrigger,
+                                onTestMuseCall = viewModel::fireTestMuseTrigger,
+                                onTestGeminiLive = viewModel::fireTestGeminiTrigger,
                                 onEndAudioSession = viewModel::endAudioSession,
                                 onClearLogs = viewModel::clearLogs
                             )

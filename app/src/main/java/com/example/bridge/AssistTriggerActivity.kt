@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import com.example.data.MuseBridgePreferences
+import com.example.data.TargetAssistant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,9 +16,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Handles Mode D (Intent.ACTION_ASSIST / Intent.ACTION_VOICE_COMMAND) when the user long-presses
+ * Handles Digital Assistant / Voice Command hardware button triggers when the user long-presses
  * the glasses' Action button or temple touchpad, and also acts as a lock-screen wake trampoline
- * when waking the display to launch Meta Muse.
+ * when waking the display to launch Meta Muse or Google Gemini Live.
  */
 class AssistTriggerActivity : ComponentActivity() {
 
@@ -28,24 +29,29 @@ class AssistTriggerActivity : ComponentActivity() {
         configureLockScreenWake()
 
         val action = intent?.action
+        val extraTarget = intent?.getStringExtra(EXTRA_TARGET_ASSISTANT)?.let { TargetAssistant.fromId(it) }
         if (action == ACTION_WAKE_AND_LAUNCH_MUSE && intent?.hasExtra(EXTRA_AUTO_UNLOCK_AND_RELOCK) == true) {
             val autoUnlock = intent.getBooleanExtra(EXTRA_AUTO_UNLOCK_AND_RELOCK, false)
             if (!autoUnlock) {
                 requestUnlockIfNeeded()
             }
-            MuseTriggerController.launchMuseApp(applicationContext)
+            MuseTriggerController.launchTargetAssistantApp(
+                applicationContext,
+                extraTarget ?: TargetAssistant.MUSE
+            )
             finish()
             return
         }
 
         scope.launch {
             val settings = MuseBridgePreferences(applicationContext).settingsFlow.first()
+            val target = extraTarget ?: settings.defaultTargetAssistant
 
             if (action == ACTION_WAKE_AND_LAUNCH_MUSE) {
                 if (!settings.autoUnlockAndRelock) {
                     requestUnlockIfNeeded()
                 }
-                MuseTriggerController.launchMuseApp(applicationContext)
+                MuseTriggerController.launchTargetAssistantApp(applicationContext, target)
             } else {
                 if (!settings.autoUnlockAndRelock) {
                     requestUnlockIfNeeded()
@@ -53,7 +59,8 @@ class AssistTriggerActivity : ComponentActivity() {
                 MuseTriggerController.handleTrigger(
                     context = applicationContext,
                     source = TriggerSource.VOICE_ASSIST_INTENT,
-                    settings = settings
+                    settings = settings,
+                    targetAssistant = target
                 )
             }
             finish()
@@ -92,5 +99,6 @@ class AssistTriggerActivity : ComponentActivity() {
     companion object {
         const val ACTION_WAKE_AND_LAUNCH_MUSE = "com.example.bridge.action.WAKE_AND_LAUNCH_MUSE"
         const val EXTRA_AUTO_UNLOCK_AND_RELOCK = "com.example.bridge.extra.AUTO_UNLOCK_AND_RELOCK"
+        const val EXTRA_TARGET_ASSISTANT = "com.example.bridge.extra.TARGET_ASSISTANT"
     }
 }

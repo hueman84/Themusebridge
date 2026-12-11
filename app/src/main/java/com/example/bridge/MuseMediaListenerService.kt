@@ -109,7 +109,8 @@ class MuseMediaListenerService : NotificationListenerService() {
                     val pkg = controller.packageName
                     !pkg.isNullOrBlank() &&
                         pkg != ownPkg &&
-                        pkg != BridgeRuntimeState.MUSE_PACKAGE_NAME
+                        pkg != BridgeRuntimeState.MUSE_PACKAGE_NAME &&
+                        !BridgeRuntimeState.isGeminiPackage(pkg)
                 }
             }.getOrDefault(emptyList())
         }

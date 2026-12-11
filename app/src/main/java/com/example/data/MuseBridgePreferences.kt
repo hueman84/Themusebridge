@@ -14,37 +14,68 @@ private val Context.museBridgeDataStore: DataStore<Preferences> by preferencesDa
     name = "muse_bridge_preferences"
 )
 
-enum class TriggerMode(
+enum class TargetAssistant(
     val id: String,
-    val shortBadge: String,
-    val requiresMediaSession: Boolean
+    val displayName: String,
+    val shortLabel: String
 ) {
-    DOUBLE_TAP(
-        id = "DOUBLE_TAP",
-        shortBadge = "2× TAP",
-        requiresMediaSession = true
+    MUSE(
+        id = "MUSE",
+        displayName = "Meta Muse Call",
+        shortLabel = "Muse"
     ),
-    TRIPLE_TAP(
-        id = "TRIPLE_TAP",
-        shortBadge = "3× TAP",
-        requiresMediaSession = true
-    ),
-    LONG_PRESS_ASSIST(
-        id = "LONG_PRESS_ASSIST",
-        shortBadge = "HOLD ASSIST",
-        requiresMediaSession = false
+    GEMINI_LIVE(
+        id = "GEMINI_LIVE",
+        displayName = "Google Gemini Live",
+        shortLabel = "Gemini Live"
     );
 
     companion object {
-        fun fromId(id: String?): TriggerMode {
-            // Migrate any legacy SINGLE_TAP or unknown value cleanly to DOUBLE_TAP
-            return entries.firstOrNull { it.id == id } ?: DOUBLE_TAP
+        fun fromId(id: String?): TargetAssistant {
+            return entries.firstOrNull { it.id == id } ?: MUSE
+        }
+    }
+}
+
+enum class GestureAction(
+    val id: String,
+    val displayName: String,
+    val shortLabel: String
+) {
+    NONE(
+        id = "NONE",
+        displayName = "None (Pass through to media)",
+        shortLabel = "Media"
+    ),
+    MUSE_CALL(
+        id = "MUSE_CALL",
+        displayName = "Meta Muse Call",
+        shortLabel = "Muse"
+    ),
+    GEMINI_LIVE(
+        id = "GEMINI_LIVE",
+        displayName = "Google Gemini Live",
+        shortLabel = "Gemini"
+    );
+
+    fun toTargetAssistant(): TargetAssistant? = when (this) {
+        NONE -> null
+        MUSE_CALL -> TargetAssistant.MUSE
+        GEMINI_LIVE -> TargetAssistant.GEMINI_LIVE
+    }
+
+    companion object {
+        fun fromId(id: String?, fallback: GestureAction): GestureAction {
+            return entries.firstOrNull { it.id == id } ?: fallback
         }
     }
 }
 
 data class MuseBridgeSettings(
-    val triggerMode: TriggerMode = TriggerMode.DOUBLE_TAP,
+    val defaultTargetAssistant: TargetAssistant = TargetAssistant.MUSE,
+    val singleTapAction: GestureAction = GestureAction.NONE,
+    val doubleTapAction: GestureAction = GestureAction.MUSE_CALL,
+    val tripleTapAction: GestureAction = GestureAction.GEMINI_LIVE,
     val routeBluetoothSco: Boolean = false,
     val wakeScreenOnTrigger: Boolean = true,
     val triggerAgainToEndSession: Boolean = true,
@@ -55,12 +86,30 @@ data class MuseBridgeSettings(
     val autoUnlockAndRelock: Boolean = false,
     val autoConfirmPin: Boolean = true,
     val keepMusicFocusedAfterHangUp: Boolean = false
-)
+) {
+    val requiresMediaSession: Boolean
+        get() = singleTapAction != GestureAction.NONE ||
+            doubleTapAction != GestureAction.NONE ||
+            tripleTapAction != GestureAction.NONE
+
+    val gestureSummaryBadge: String
+        get() {
+            val parts = buildList {
+                if (singleTapAction != GestureAction.NONE) add("1× ${singleTapAction.shortLabel}")
+                if (doubleTapAction != GestureAction.NONE) add("2× ${doubleTapAction.shortLabel}")
+                if (tripleTapAction != GestureAction.NONE) add("3× ${tripleTapAction.shortLabel}")
+            }
+            return if (parts.isEmpty()) "ASSIST ONLY" else parts.joinToString(" · ")
+        }
+}
 
 class MuseBridgePreferences(private val context: Context) {
 
     private object Keys {
-        val TRIGGER_MODE = stringPreferencesKey("trigger_mode")
+        val DEFAULT_TARGET_ASSISTANT = stringPreferencesKey("default_target_assistant")
+        val SINGLE_TAP_ACTION = stringPreferencesKey("single_tap_action")
+        val DOUBLE_TAP_ACTION = stringPreferencesKey("double_tap_action")
+        val TRIPLE_TAP_ACTION = stringPreferencesKey("triple_tap_action")
         val FORCE_LEGACY_SCO = booleanPreferencesKey("force_legacy_sco_routing")
         val WAKE_SCREEN_ON_TRIGGER = booleanPreferencesKey("wake_screen_on_trigger")
         val VOLUME_SWIPE_TO_END = booleanPreferencesKey("volume_swipe_to_end_call")
@@ -71,7 +120,10 @@ class MuseBridgePreferences(private val context: Context) {
 
     val settingsFlow: Flow<MuseBridgeSettings> = context.museBridgeDataStore.data.map { prefs ->
         MuseBridgeSettings(
-            triggerMode = TriggerMode.fromId(prefs[Keys.TRIGGER_MODE]),
+            defaultTargetAssistant = TargetAssistant.fromId(prefs[Keys.DEFAULT_TARGET_ASSISTANT]),
+            singleTapAction = GestureAction.fromId(prefs[Keys.SINGLE_TAP_ACTION], GestureAction.NONE),
+            doubleTapAction = GestureAction.fromId(prefs[Keys.DOUBLE_TAP_ACTION], GestureAction.MUSE_CALL),
+            tripleTapAction = GestureAction.fromId(prefs[Keys.TRIPLE_TAP_ACTION], GestureAction.GEMINI_LIVE),
             routeBluetoothSco = prefs[Keys.FORCE_LEGACY_SCO] ?: false,
             wakeScreenOnTrigger = prefs[Keys.WAKE_SCREEN_ON_TRIGGER] ?: true,
             // Always enabled behind the scenes for reliable hands-free operation
@@ -86,8 +138,20 @@ class MuseBridgePreferences(private val context: Context) {
         )
     }
 
-    suspend fun setTriggerMode(mode: TriggerMode) {
-        context.museBridgeDataStore.edit { it[Keys.TRIGGER_MODE] = mode.id }
+    suspend fun setDefaultTargetAssistant(target: TargetAssistant) {
+        context.museBridgeDataStore.edit { it[Keys.DEFAULT_TARGET_ASSISTANT] = target.id }
+    }
+
+    suspend fun setSingleTapAction(action: GestureAction) {
+        context.museBridgeDataStore.edit { it[Keys.SINGLE_TAP_ACTION] = action.id }
+    }
+
+    suspend fun setDoubleTapAction(action: GestureAction) {
+        context.museBridgeDataStore.edit { it[Keys.DOUBLE_TAP_ACTION] = action.id }
+    }
+
+    suspend fun setTripleTapAction(action: GestureAction) {
+        context.museBridgeDataStore.edit { it[Keys.TRIPLE_TAP_ACTION] = action.id }
     }
 
     suspend fun setRouteBluetoothSco(enabled: Boolean) {

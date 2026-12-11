@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Muse Bridge"
+rootProject.name = "AI Assistant Bridge"
 
 include(":app")

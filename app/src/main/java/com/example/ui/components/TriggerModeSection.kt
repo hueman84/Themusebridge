@@ -21,22 +21,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.KeyboardVoice
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,182 +52,377 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.TriggerMode
+import com.example.data.GestureAction
+import com.example.data.MuseBridgeSettings
+import com.example.data.TargetAssistant
 
 @Composable
-fun TriggerModeSection(
-    selectedMode: TriggerMode,
-    onSelectMode: (TriggerMode) -> Unit,
+fun GestureRoutingCard(
+    settings: MuseBridgeSettings,
+    isMuseInstalled: Boolean,
+    isGeminiInstalled: Boolean,
+    onSelectDefaultTarget: (TargetAssistant) -> Unit,
+    onSelectSingleTap: (GestureAction) -> Unit,
+    onSelectDoubleTap: (GestureAction) -> Unit,
+    onSelectTripleTap: (GestureAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    val colorScheme = MaterialTheme.colorScheme
+    var expanded by rememberSaveable { mutableStateOf(true) }
 
     CollapsibleSectionCard(
-        title = stringResource(R.string.section_trigger_mode),
-        badge = selectedMode.shortBadge,
+        title = stringResource(R.string.section_gesture_routing),
+        badge = settings.gestureSummaryBadge,
         icon = Icons.Rounded.TouchApp,
         expanded = expanded,
         onToggle = { expanded = !expanded },
-        headerTestTag = "section_trigger_mode_header",
+        headerTestTag = "section_gesture_routing_header",
+        accentBorder = true,
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            TriggerModeOptionCard(
-                mode = TriggerMode.DOUBLE_TAP,
-                title = stringResource(R.string.mode_b_title),
-                gesture = stringResource(R.string.mode_b_gesture),
-                keycode = stringResource(R.string.mode_b_keycode),
-                description = stringResource(R.string.mode_b_desc),
+            // Default Target Assistant Selector (for Hold Action / Notification Quick Trigger)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.target_assistant_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TargetAssistantPill(
+                        title = stringResource(R.string.target_muse_name),
+                        packageLabel = stringResource(R.string.target_muse_pkg),
+                        installed = isMuseInstalled,
+                        selected = settings.defaultTargetAssistant == TargetAssistant.MUSE,
+                        icon = Icons.Rounded.Call,
+                        onClick = { onSelectDefaultTarget(TargetAssistant.MUSE) },
+                        testTag = "target_selector_muse",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TargetAssistantPill(
+                        title = stringResource(R.string.target_gemini_name),
+                        packageLabel = stringResource(R.string.target_gemini_pkg),
+                        installed = isGeminiInstalled,
+                        selected = settings.defaultTargetAssistant == TargetAssistant.GEMINI_LIVE,
+                        icon = Icons.Rounded.AutoAwesome,
+                        onClick = { onSelectDefaultTarget(TargetAssistant.GEMINI_LIVE) },
+                        testTag = "target_selector_gemini",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = colorScheme.outlineVariant)
+
+            // Per-Gesture Touchpad Action Dropdowns
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.gesture_routing_header),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = stringResource(R.string.gesture_routing_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+
+            GestureDropdownRow(
+                gestureTitle = stringResource(R.string.gesture_single_tap_title),
+                keycodeLabel = stringResource(R.string.gesture_single_tap_keycode),
+                icon = Icons.Rounded.PlayArrow,
+                selectedAction = settings.singleTapAction,
+                onSelectAction = onSelectSingleTap,
+                testTag = "gesture_dropdown_single"
+            )
+
+            GestureDropdownRow(
+                gestureTitle = stringResource(R.string.gesture_double_tap_title),
+                keycodeLabel = stringResource(R.string.gesture_double_tap_keycode),
                 icon = Icons.Rounded.FastForward,
-                selected = selectedMode == TriggerMode.DOUBLE_TAP,
-                onClick = { onSelectMode(TriggerMode.DOUBLE_TAP) },
-                testTag = "trigger_mode_b"
+                selectedAction = settings.doubleTapAction,
+                onSelectAction = onSelectDoubleTap,
+                testTag = "gesture_dropdown_double"
             )
 
-            TriggerModeOptionCard(
-                mode = TriggerMode.TRIPLE_TAP,
-                title = stringResource(R.string.mode_c_title),
-                gesture = stringResource(R.string.mode_c_gesture),
-                keycode = stringResource(R.string.mode_c_keycode),
-                description = stringResource(R.string.mode_c_desc),
+            GestureDropdownRow(
+                gestureTitle = stringResource(R.string.gesture_triple_tap_title),
+                keycodeLabel = stringResource(R.string.gesture_triple_tap_keycode),
                 icon = Icons.Rounded.FastRewind,
-                selected = selectedMode == TriggerMode.TRIPLE_TAP,
-                onClick = { onSelectMode(TriggerMode.TRIPLE_TAP) },
-                testTag = "trigger_mode_c"
-            )
-
-            TriggerModeOptionCard(
-                mode = TriggerMode.LONG_PRESS_ASSIST,
-                title = stringResource(R.string.mode_d_title),
-                gesture = stringResource(R.string.mode_d_gesture),
-                keycode = stringResource(R.string.mode_d_keycode),
-                description = stringResource(R.string.mode_d_desc),
-                icon = Icons.Rounded.KeyboardVoice,
-                selected = selectedMode == TriggerMode.LONG_PRESS_ASSIST,
-                onClick = { onSelectMode(TriggerMode.LONG_PRESS_ASSIST) },
-                testTag = "trigger_mode_d"
+                selectedAction = settings.tripleTapAction,
+                onSelectAction = onSelectTripleTap,
+                testTag = "gesture_dropdown_triple"
             )
         }
     }
 }
 
 @Composable
-private fun TriggerModeOptionCard(
-    mode: TriggerMode,
+private fun TargetAssistantPill(
     title: String,
-    gesture: String,
-    keycode: String,
-    description: String,
-    icon: ImageVector,
+    packageLabel: String,
+    installed: Boolean,
     selected: Boolean,
+    icon: ImageVector,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val borderColor by animateColorAsState(
         targetValue = if (selected) colorScheme.primary else colorScheme.outlineVariant,
-        label = "mode_border_${mode.id}"
+        label = "target_border_$testTag"
     )
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) colorScheme.surfaceContainerHigh else colorScheme.surface,
-        label = "mode_bg_${mode.id}"
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.primaryContainer.copy(alpha = 0.55f) else colorScheme.surface,
+        label = "target_bg_$testTag"
     )
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .clip(MaterialTheme.shapes.medium)
             .clickable(role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 66.dp)
             .testTag(testTag),
         shape = MaterialTheme.shapes.medium,
-        color = containerColor,
+        color = bgColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainer
-                    ),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = colorScheme.onSurface
+                    color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        color = if (selected) {
-                            colorScheme.primary.copy(alpha = 0.16f)
-                        } else {
-                            colorScheme.surfaceContainer
-                        },
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = gesture,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = keycode,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant
-                )
             }
-
-            RadioButton(
-                selected = selected,
-                onClick = onClick,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-                colors = RadioButtonDefaults.colors(
-                    selectedColor = colorScheme.primary,
-                    unselectedColor = colorScheme.onSurfaceVariant
-                )
+            Text(
+                text = if (installed) {
+                    stringResource(R.string.target_status_installed)
+                } else {
+                    stringResource(R.string.target_status_missing)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (installed) colorScheme.tertiary else colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = packageLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
+}
+
+@Composable
+private fun GestureDropdownRow(
+    gestureTitle: String,
+    keycodeLabel: String,
+    icon: ImageVector,
+    selectedAction: GestureAction,
+    onSelectAction: (GestureAction) -> Unit,
+    testTag: String
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var menuExpanded by remember { mutableStateOf(false) }
+    val isMapped = selectedAction != GestureAction.NONE
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isMapped) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isMapped) colorScheme.primaryContainer else colorScheme.surfaceContainer
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isMapped) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = gestureTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colorScheme.onSurface
+                    )
+                    Text(
+                        text = keycodeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.DropdownList) { menuExpanded = true }
+                        .testTag(testTag),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isMapped) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isMapped) colorScheme.primary.copy(alpha = 0.55f) else colorScheme.outline
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = actionIcon(selectedAction),
+                            contentDescription = null,
+                            tint = if (isMapped) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = selectedAction.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isMapped) colorScheme.primary else colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    modifier = Modifier.background(colorScheme.surfaceContainerHigh)
+                ) {
+                    GestureAction.entries.forEach { option ->
+                        val isOptionSelected = option == selectedAction
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = option.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isOptionSelected) colorScheme.primary else colorScheme.onSurface
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = actionIcon(option),
+                                    contentDescription = null,
+                                    tint = if (isOptionSelected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = if (isOptionSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onSelectAction(option)
+                            },
+                            modifier = Modifier.testTag("${testTag}_${option.id.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun actionIcon(action: GestureAction): ImageVector = when (action) {
+    GestureAction.NONE -> Icons.Rounded.MusicNote
+    GestureAction.MUSE_CALL -> Icons.Rounded.Call
+    GestureAction.GEMINI_LIVE -> Icons.Rounded.AutoAwesome
 }
 
 /**
@@ -305,6 +504,8 @@ fun CollapsibleSectionCard(
                             text = badge,
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeColor ?: colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

@@ -19,10 +19,11 @@ import com.example.bridge.MuseTriggerService
 import com.example.bridge.ScoAudioState
 import com.example.bridge.TriggerSource
 import com.example.R
+import com.example.data.GestureAction
 import com.example.data.MuseBridgePreferences
 import com.example.data.MuseBridgeSettings
 import com.example.data.SecurePinStorage
-import com.example.data.TriggerMode
+import com.example.data.TargetAssistant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,7 +38,8 @@ data class SystemReadinessState(
     val isBatteryOptimizationIgnored: Boolean = false,
     val isAccessibilityEnabled: Boolean = false,
     val isMediaListenerEnabled: Boolean = false,
-    val isMuseInstalled: Boolean = false
+    val isMuseInstalled: Boolean = false,
+    val isGeminiInstalled: Boolean = false
 )
 
 data class MuseBridgeUiState(
@@ -141,9 +143,27 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun selectTriggerMode(mode: TriggerMode) {
+    fun setDefaultTargetAssistant(target: TargetAssistant) {
         viewModelScope.launch {
-            preferences.setTriggerMode(mode)
+            preferences.setDefaultTargetAssistant(target)
+        }
+    }
+
+    fun setSingleTapAction(action: GestureAction) {
+        viewModelScope.launch {
+            preferences.setSingleTapAction(action)
+        }
+    }
+
+    fun setDoubleTapAction(action: GestureAction) {
+        viewModelScope.launch {
+            preferences.setDoubleTapAction(action)
+        }
+    }
+
+    fun setTripleTapAction(action: GestureAction) {
+        viewModelScope.launch {
+            preferences.setTripleTapAction(action)
         }
     }
 
@@ -199,11 +219,21 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
         BridgeRuntimeState.emitNotice(appContext.getString(R.string.pin_cleared_notice))
     }
 
-    fun fireTestTrigger() {
+    fun fireTestMuseTrigger() {
         MuseTriggerController.handleTrigger(
             context = appContext,
             source = TriggerSource.IN_APP_TEST,
-            settings = uiState.value.settings
+            settings = uiState.value.settings,
+            targetAssistant = TargetAssistant.MUSE
+        )
+    }
+
+    fun fireTestGeminiTrigger() {
+        MuseTriggerController.handleTrigger(
+            context = appContext,
+            source = TriggerSource.IN_APP_TEST_GEMINI,
+            settings = uiState.value.settings,
+            targetAssistant = TargetAssistant.GEMINI_LIVE
         )
     }
 
@@ -230,6 +260,7 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
         val accessibilityEnabled = MuseCallAccessibilityService.isEnabledInSystemSettings(appContext)
         val mediaListenerEnabled = MuseMediaListenerService.isEnabled(appContext)
         val museInstalled = MuseTriggerController.isMuseAppInstalled(appContext)
+        val geminiInstalled = MuseTriggerController.isGeminiAppInstalled(appContext)
 
         return SystemReadinessState(
             hasBluetoothPermission = btGranted,
@@ -237,7 +268,8 @@ class MuseBridgeViewModel(application: Application) : AndroidViewModel(applicati
             isBatteryOptimizationIgnored = batteryIgnored,
             isAccessibilityEnabled = accessibilityEnabled,
             isMediaListenerEnabled = mediaListenerEnabled,
-            isMuseInstalled = museInstalled
+            isMuseInstalled = museInstalled,
+            isGeminiInstalled = geminiInstalled
         )
     }
 
